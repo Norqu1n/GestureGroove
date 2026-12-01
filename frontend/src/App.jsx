@@ -1,122 +1,109 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useRef, useEffect } from "react";
+import TechText from "./components/TechText";
 
 function App() {
-  const [count, setCount] = useState(0)
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    navigator.mediaDevices
+      .getUserMedia({ video: true })
+      .then((stream) => {
+        videoRef.current.srcObject = stream;
+      })
+      .catch((err) => {
+        console.error("Camera error:", err);
+      });
+  }, []);
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <div
+      style={{
+        padding: 20,
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+      }}
+    >
+      <div
+        style={{
+          width: "100%",
+          maxWidth: 640,
+          height: 140,
+          position: "relative",
+        }}
+      >
+        <TechText
+          text="Gesture Groove"
+          fontSize={90}
+          fontWeight={700}
+          letterSpacing={0.02}
+          align="center"
+          color="#1ed760"        // CHANGED: letters and outlines in Spotify green
+          accentColor="#1ed760"  // CHANGED: frame, specks and labels in green too
+          reveal="letter"
+          intro="type"
+          introDuration={2}
+          guides={false}
+        />
+      </div>
 
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+      <video ref={videoRef} autoPlay playsInline width="640" height="480" />
+    </div>
+  );
 }
 
-export default App
+export default App;
+
+
+
+
+// // export default App;
+// import { useRef, useEffect } from "react";
+// // Swapped: SplitFlapText replaces TechText.
+// import SplitFlapText from "./components/SplitFlapText";
+
+// function App() {
+//   const videoRef = useRef(null);
+
+//   useEffect(() => {
+//     navigator.mediaDevices
+//       .getUserMedia({ video: true })
+//       .then((stream) => {
+//         videoRef.current.srcObject = stream;
+//       })
+//       .catch((err) => {
+//         console.error("Camera error:", err);
+//       });
+//   }, []);
+
+//   return (
+//     <div
+//       style={{
+//         padding: 20,
+//         display: "flex",
+//         flexDirection: "column",
+//         alignItems: "center",
+//       }}
+//     >
+//       {/* Unlike TechText, SplitFlapText needs no sized wrapper:
+//           it sizes itself from fontSize and the number of tiles. */}
+//       <div style={{ marginBottom: 20, maxWidth: "100%", overflowX: "auto" }}>
+//         <SplitFlapText
+//           text="GESTUREGROOVE"   // flap boards use capitals; 13 characters
+//           padTo={13}             // board width = 13 tiles, so it fits the word exactly
+//           fontSize={44}          // tile text size in px
+//           tileColor="#191414"    // Spotify's dark background colour
+//           textColor="#1ed760"    // Spotify green
+//           align="center"
+//           order="left"           // flips cascade from left to right
+//           flipsPerChar={8}       // each tile flips through 8 random glyphs first
+//           intro                  // board starts blank, then flips into the word
+//         />
+//       </div>
+
+//       <video ref={videoRef} autoPlay playsInline width="640" height="480" />
+//     </div>
+//   );
+// }
+
+// export default App;

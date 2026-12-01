@@ -1,0 +1,9 @@
+# Python virtual environment (rebuilt from requirements.txt)
+.venv/
+__pycache__/
+
+# JavaScript packages (rebuilt from package.json)
+node_modules/
+
+# Secrets and local config
+.env

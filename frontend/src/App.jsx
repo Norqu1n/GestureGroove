@@ -61,6 +61,9 @@ function App() {
 
         // Ask MediaPipe for landmarks in this frame.
         const result = handLandmarker.detectForVideo(video, performance.now());
+        // Show the handedness label MediaPipe gives the first hand.
+        const label = result.handedness[0]?.[0]?.categoryName;
+        setStatus(label ? "Hand label: " + label : "Show your hand to the camera");
 
         const ctx = canvas.getContext("2d");
         ctx.clearRect(0, 0, canvas.width, canvas.height);

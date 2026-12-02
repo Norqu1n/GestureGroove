@@ -1,5 +1,7 @@
 import os
 import base64
+import time
+import requests
 import hashlib
 import secrets
 from urllib.parse import urlencode
@@ -60,3 +62,46 @@ def build_login_url():
         "state": state,
     }
     return AUTH_URL + "?" + urlencode(params)
+
+# Spotify's token address (where we swap the code for tokens).
+TOKEN_URL = "https://accounts.spotify.com/api/token"
+
+# Where we keep tokens while the server runs (memory only for now).
+# "expires_at" is the clock time after which the access token is stale.
+tokens = {"access": None, "refresh": None, "expires_at": 0}
+
+
+def handle_callback(code, state):
+    # 1. Check the state. pop() returns the verifier we stored in
+    #    Step 3.3 AND removes it, so each login can be used only once.
+    #    If the state is unknown, this reply isn't from a login we started.
+    verifier = pending_logins.pop(state, None)
+    if verifier is None:
+        raise ValueError("Unknown or reused state")
+
+    # 2. Swap the code for tokens. This is a direct server-to-server
+    #    request. We send the ORIGINAL verifier here; Spotify hashes it
+    #    and compares it with the challenge from /login.
+    response = requests.post(
+        TOKEN_URL,
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": REDIRECT_URI,   # must match the /login one
+            "client_id": CLIENT_ID,
+            "code_verifier": verifier,
+        },
+        timeout=10,
+    )
+    response.raise_for_status()   # raise an error if Spotify said no
+    data = response.json()
+
+    # 3. Save the tokens.
+    tokens["access"] = data["access_token"]
+    tokens["refresh"] = data["refresh_token"]
+    # expires_in is seconds (about 3600). We subtract 30 as a safety margin.
+    tokens["expires_at"] = time.time() + data["expires_in"] - 30
+
+
+def is_logged_in():
+    return tokens["refresh"] is not None

@@ -105,3 +105,67 @@ def handle_callback(code, state):
 
 def is_logged_in():
     return tokens["refresh"] is not None
+
+
+
+# Base address for all Spotify Web API calls.
+API = "https://api.spotify.com/v1"
+
+
+def refresh_access_token():
+    # The access token lasts about 1 hour. The refresh token gets a new
+    # one without asking you to log in again.
+    response = requests.post(
+        TOKEN_URL,
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": tokens["refresh"],
+            "client_id": CLIENT_ID,
+        },
+        timeout=10,
+    )
+    response.raise_for_status()
+    data = response.json()
+    tokens["access"] = data["access_token"]
+    # Spotify only sometimes sends a new refresh token, so keep the old one otherwise.
+    tokens["refresh"] = data.get("refresh_token", tokens["refresh"])
+    tokens["expires_at"] = time.time() + data["expires_in"] - 30
+
+
+def api_call(method, path, **kwargs):
+    # One helper for every Spotify request, so the token logic lives in one place.
+    if not is_logged_in():
+        raise PermissionError("Not logged in")
+    if time.time() >= tokens["expires_at"]:
+        refresh_access_token()   # token is stale, get a fresh one first
+    return requests.request(
+        method,
+        API + path,
+        headers={"Authorization": "Bearer " + tokens["access"]},
+        timeout=10,
+        **kwargs,
+    )
+
+
+def get_current_track():
+    response = api_call("GET", "/me/player/currently-playing")
+    # 204 means "nothing is playing right now" and has no body.
+    if response.status_code != 200 or not response.content:
+        return None
+    data = response.json()
+    item = data.get("item")
+    if not item:
+        return None
+    return {
+        "name": item["name"],
+        "artist": ", ".join(a["name"] for a in item["artists"]),
+        "is_playing": data.get("is_playing", False),
+    }
+
+
+def play_pause():
+    # Look up the current state first, then do the opposite.
+    track = get_current_track()
+    if track and track["is_playing"]:
+        return api_call("PUT", "/me/player/pause")
+    return api_call("PUT", "/me/player/play")

@@ -27,3 +27,21 @@ def callback(code: str = None, state: str = None, error: str = None):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return {"message": "Spotify connected. You can close this tab."}
+
+
+@app.get("/current")
+def current():
+    try:
+        return {"track": spotify.get_current_track()}
+    except PermissionError:
+        raise HTTPException(status_code=401, detail="Not logged in. Visit /login first")
+
+
+@app.post("/playpause")
+def playpause():
+    try:
+        response = spotify.play_pause()
+    except PermissionError:
+        raise HTTPException(status_code=401, detail="Not logged in. Visit /login first")
+    # Spotify answers 200/202/204 on success, 404 if no device is active.
+    return {"spotify_status": response.status_code}

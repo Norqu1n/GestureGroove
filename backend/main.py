@@ -1,16 +1,17 @@
-# Import the FastAPI class. FastAPI is the framework that turns
-# normal Python functions into web endpoints.
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
 
-# Create the application object. Everything we add later
-# (/predict, /control, ...) gets attached to this one object.
+import spotify
+
 app = FastAPI()
 
-# This line is a "decorator". It says:
-# "When someone sends a GET request to the address /health,
-#  run the function right below."
+
 @app.get("/health")
 def health():
-    # Whatever we return is automatically converted to JSON,
-    # the standard data format for web APIs.
     return {"status": "ok"}
+
+
+@app.get("/login")
+def login():
+    # Build the Spotify URL, then tell the browser to go there.
+    return RedirectResponse(spotify.build_login_url())

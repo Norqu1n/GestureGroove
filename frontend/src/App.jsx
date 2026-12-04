@@ -1,3 +1,5 @@
+import { createSwipeDetector } from "./swipe";
+
 import { useRef, useEffect, useState } from "react";
 import {
   FilesetResolver,
@@ -53,7 +55,7 @@ function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
-
+    const detectSwipe = createSwipeDetector();
     async function start() {
       try {
         const vision = await FilesetResolver.forVisionTasks("/mediapipe");
@@ -91,6 +93,12 @@ function App() {
 
         const hand = result.landmarks[0];
         if (hand) {
+          // Palm centre: average of wrist + 4 knuckles (steadier than one point).
+          const palm = [0, 5, 9, 13, 17].map((i) => hand[i]);
+          const px = palm.reduce((s, p) => s + p.x, 0) / 5;
+          const py = palm.reduce((s, p) => s + p.y, 0) / 5;
+          const swipe = detectSwipe(px, py, now);
+          if (swipe) console.log("SWIPE LEFT", Date.now());
           drawing.drawConnectors(hand, HandLandmarker.HAND_CONNECTIONS, {
             color: "#1ed760",
             lineWidth: 3,
@@ -111,6 +119,7 @@ function App() {
             }
           }
         } else {
+          detectSwipe.reset();
           setStatus("No hand detected");
         }
       }

@@ -1,4 +1,8 @@
 import time
+
+import json
+import torch
+import torch.nn as nn
 import joblib
 import numpy as np
 from fastapi import FastAPI, HTTPException
@@ -22,7 +26,28 @@ app.add_middleware(
 # Load the trained static-gesture model ONCE, at startup.
 # model.pkl contains the scaler and the MLP together.
 gesture_model = joblib.load("model.pkl")
+# ---- Swipe ensemble (must match train_swipe_final.py exactly) ----
+def _feats(x):
+    v = torch.zeros_like(x)
+    v[:, 1:] = (x[:, 1:] - x[:, :-1]) * 10   # velocity per step
+    return torch.cat([x, v], dim=2)
 
+class SwipeLSTM(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.lstm = nn.LSTM(input_size=4, hidden_size=32, batch_first=True)
+        self.out = nn.Linear(32, 1)
+    def forward(self, x):
+        _, (h, _) = self.lstm(_feats(x))
+        return self.out(h[-1]).squeeze(1)
+
+swipe_models = []
+for state in torch.load("swipe_lstm_final.pt"):
+    m = SwipeLSTM()
+    m.load_state_dict(state)
+    m.eval()                                   # inference mode
+    swipe_models.append(m)
+swipe_threshold = json.load(open("swipe_config_final.json"))["threshold"]
 
 @app.get("/health")
 def health():
@@ -56,8 +81,27 @@ def predict(body: PredictIn):
             "latency_ms": round((time.perf_counter() - started) * 1000, 2),
         },
     }
+#---------------- Swipe prediction ----------------
+class SwipeIn(BaseModel):
+    # 20 time steps x (x, y), flattened: x0,y0,x1,y1,...
+    sequence: list[float] = Field(min_length=40, max_length=40)
 
 
+@app.post("/predict_swipe")
+def predict_swipe(body: SwipeIn):
+    started = time.perf_counter()
+    x = torch.tensor(body.sequence, dtype=torch.float32).reshape(1, 20, 2)
+    with torch.no_grad():
+        # Average the 5 models' probabilities.
+        p = float(np.mean([torch.sigmoid(m(x)).item() for m in swipe_models]))
+    return {
+        "gesture": "swipe_left" if p > swipe_threshold else "none",
+        "confidence": round(p, 4),
+        "metadata": {
+            "threshold": swipe_threshold,
+            "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+        },
+    }
 # ---------- Spotify (unchanged) ----------
 
 @app.get("/login")

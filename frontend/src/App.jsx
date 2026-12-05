@@ -1,5 +1,6 @@
 import { createSwipeDetector } from "./swipe";
 
+import { resample, bestWindow, WINDOW_MS } from "./sequence";
 import { useRef, useEffect, useState } from "react";
 import {
   FilesetResolver,
@@ -26,6 +27,15 @@ function App() {
   const samplesRef = useRef([]);         // every saved sample: { label, features }
   const lastSaveRef = useRef(0);         // time of the last saved sample
 
+    // --- Swipe sequence recording ---
+  const seqBufferRef = useRef([]);       // last ~0.7 s of palm points
+  const capturingRef = useRef(null);     // { startT, points } while capturing a swipe
+  const negHeldRef = useRef(false);      // true while key 7 is held
+  const lastNegSaveRef = useRef(0);
+  const seqSamplesRef = useRef([]);      // saved swipe samples: { label, features }
+  const [seqCounts, setSeqCounts] = useState({ swipe_left: 0, no_swipe: 0 });
+  const [seqMsg, setSeqMsg] = useState("Press 6 then swipe left. Hold 7 for non-swipes.");
+
   // State is for what the screen shows.
   const [counts, setCounts] = useState(
     Object.fromEntries(CLASSES.map((c) => [c, 0]))
@@ -40,7 +50,19 @@ function App() {
     let lastVideoTime = -1;
 
     // --- Keyboard: hold a key to record, release to stop ---
-    function onKeyDown(e) {
+        function onKeyDown(e) {
+      // Swipe keys first.
+      if (e.key === "6" && !e.repeat) {
+        capturingRef.current = { startT: performance.now(), points: [] };
+        setSeqMsg("● SWIPE LEFT NOW");
+        return;
+      }
+      if (e.key === "7") {
+        negHeldRef.current = true;
+        setSeqMsg("● RECORDING no_swipe");
+        return;
+      }
+      // Static gesture keys (1-5), as before.
       const label = KEY_TO_CLASS[e.key];
       if (label) {
         activeLabelRef.current = label;
@@ -48,6 +70,11 @@ function App() {
       }
     }
     function onKeyUp(e) {
+      if (e.key === "7") {
+        negHeldRef.current = false;
+        setSeqMsg("Press 6 then swipe left. Hold 7 for non-swipes.");
+        return;
+      }
       if (KEY_TO_CLASS[e.key] === activeLabelRef.current) {
         activeLabelRef.current = null;
         setRecording(null);
@@ -99,6 +126,42 @@ function App() {
           const py = palm.reduce((s, p) => s + p.y, 0) / 5;
           const swipe = detectSwipe(px, py, now);
           if (swipe) console.log("SWIPE LEFT", Date.now());
+                    // ---- Swipe sequence recording ----
+          const point = { t: now, x: px, y: py };
+
+          // Keep a rolling buffer of the last 0.7 s.
+          const buf = seqBufferRef.current;
+          buf.push(point);
+          while (buf.length && now - buf[0].t > WINDOW_MS + 100) buf.shift();
+
+          // (a) Capturing ONE left swipe (key 6): collect 1 second of points.
+          const cap = capturingRef.current;
+          if (cap) {
+            cap.points.push(point);
+            if (now - cap.startT >= 1000) {
+              capturingRef.current = null;
+              const win = bestWindow(cap.points);
+              if (win) {
+                seqSamplesRef.current.push({ label: "swipe_left", features: resample(win) });
+                setSeqCounts((c) => ({ ...c, swipe_left: c.swipe_left + 1 }));
+                setSeqMsg("Saved a swipe. Press 6 for the next one.");
+              } else {
+                setSeqMsg("No clear left swipe seen, not saved. Try again.");
+              }
+            }
+          }
+
+          // (b) Recording non-swipes (key 7 held): save a window every 150 ms.
+          if (
+            negHeldRef.current &&
+            now - lastNegSaveRef.current >= 150 &&
+            buf.length > 5 &&
+            buf[buf.length - 1].t - buf[0].t >= WINDOW_MS - 50
+          ) {
+            seqSamplesRef.current.push({ label: "no_swipe", features: resample(buf) });
+            lastNegSaveRef.current = now;
+            setSeqCounts((c) => ({ ...c, no_swipe: c.no_swipe + 1 }));
+          }
           drawing.drawConnectors(hand, HandLandmarker.HAND_CONNECTIONS, {
             color: "#1ed760",
             lineWidth: 3,
@@ -118,8 +181,9 @@ function App() {
               setCounts((prev) => ({ ...prev, [label]: prev[label] + 1 }));
             }
           }
-        } else {
-          detectSwipe.reset();
+        } else { 
+          seqBufferRef.current = [];
+          detectSwipe.reset();         
           setStatus("No hand detected");
         }
       }
@@ -168,6 +232,19 @@ function App() {
       for (const s of removed) next[s.label] -= 1;    // fix each counter
       return next;
     });
+  }
+    function downloadSwipeCsv() {
+    const header = ["label", ...Array.from({ length: 40 }, (_, i) => "s" + i)];
+    const rows = seqSamplesRef.current.map((s) =>
+      [s.label, ...s.features.map((v) => v.toFixed(5))].join(",")
+    );
+    const csv = [header.join(","), ...rows].join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "swipe_data_" + Date.now() + ".csv";
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -218,7 +295,16 @@ function App() {
           </tr>
         </tbody>
       </table>
-
+      <p style={{ fontWeight: 700, color: seqMsg.startsWith("●") ? "#e22134" : "inherit" }}>
+        {seqMsg}
+      </p>
+      <p>
+        swipe_left: {seqCounts.swipe_left} | no_swipe: {seqCounts.no_swipe}{" "}
+        <button onClick={downloadSwipeCsv}
+          disabled={seqCounts.swipe_left + seqCounts.no_swipe === 0}>
+          Download swipe CSV
+        </button>
+      </p>
       <div style={{ marginTop: 12, display: "flex", gap: 12 }}>
         <button onClick={downloadCsv} disabled={total === 0}>Download CSV</button>
         <button onClick={clearAll} disabled={total === 0}>Clear all</button>

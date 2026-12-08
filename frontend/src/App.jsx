@@ -1,5 +1,4 @@
 import { createSwipeDetector } from "./swipe";
-
 import { resample, bestWindow, WINDOW_MS } from "./sequence";
 import { useRef, useEffect, useState } from "react";
 import {
@@ -10,37 +9,40 @@ import {
 import TechText from "./components/TechText";
 import { normalizeLandmarks } from "./normalize";
 
-// The five classes, and which key records each one.
 const CLASSES = ["open_palm", "thumbs_up", "two_fingers", "pinch", "none"];
 const KEY_TO_CLASS = { 1: "open_palm", 2: "thumbs_up", 3: "two_fingers", 4: "pinch", 5: "none" };
 
-// Save at most one sample per 100 ms (10 per second).
 const SAVE_INTERVAL_MS = 100;
+const API = "http://127.0.0.1:8000";
+const PREDICT_INTERVAL_MS = 66;   // about 15 predictions per second
 
 function App() {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const [status, setStatus] = useState("Loading hand model...");
 
-  // Refs hold values the per-frame loop reads WITHOUT causing re-renders.
-  const activeLabelRef = useRef(null);   // class being recorded right now (key held)
-  const samplesRef = useRef([]);         // every saved sample: { label, features }
-  const lastSaveRef = useRef(0);         // time of the last saved sample
-
-    // --- Swipe sequence recording ---
-  const seqBufferRef = useRef([]);       // last ~0.7 s of palm points
-  const capturingRef = useRef(null);     // { startT, points } while capturing a swipe
-  const negHeldRef = useRef(false);      // true while key 7 is held
-  const lastNegSaveRef = useRef(0);
-  const seqSamplesRef = useRef([]);      // saved swipe samples: { label, features }
-  const [seqCounts, setSeqCounts] = useState({ swipe_left: 0, no_swipe: 0 });
-  const [seqMsg, setSeqMsg] = useState("Press 6 then swipe left. Hold 7 for non-swipes.");
-
-  // State is for what the screen shows.
+  // --- Static gesture recording ---
+  const activeLabelRef = useRef(null);
+  const samplesRef = useRef([]);
+  const lastSaveRef = useRef(0);
   const [counts, setCounts] = useState(
     Object.fromEntries(CLASSES.map((c) => [c, 0]))
   );
   const [recording, setRecording] = useState(null);
+
+  // --- Live prediction ---
+  const predictBusyRef = useRef(false);
+  const lastPredictRef = useRef(0);
+  const [prediction, setPrediction] = useState({ gesture: "waiting...", confidence: 0 });
+
+  // --- Swipe sequence recording ---
+  const seqBufferRef = useRef([]);
+  const capturingRef = useRef(null);
+  const negHeldRef = useRef(false);
+  const lastNegSaveRef = useRef(0);
+  const seqSamplesRef = useRef([]);
+  const [seqCounts, setSeqCounts] = useState({ swipe_left: 0, no_swipe: 0 });
+  const [seqMsg, setSeqMsg] = useState("Press 6 then swipe left. Hold 7 for non-swipes.");
 
   useEffect(() => {
     let handLandmarker = null;
@@ -48,10 +50,9 @@ function App() {
     let stream = null;
     let cancelled = false;
     let lastVideoTime = -1;
+    const detectSwipe = createSwipeDetector();
 
-    // --- Keyboard: hold a key to record, release to stop ---
-        function onKeyDown(e) {
-      // Swipe keys first.
+    function onKeyDown(e) {
       if (e.key === "6" && !e.repeat) {
         capturingRef.current = { startT: performance.now(), points: [] };
         setSeqMsg("● SWIPE LEFT NOW");
@@ -62,7 +63,6 @@ function App() {
         setSeqMsg("● RECORDING no_swipe");
         return;
       }
-      // Static gesture keys (1-5), as before.
       const label = KEY_TO_CLASS[e.key];
       if (label) {
         activeLabelRef.current = label;
@@ -82,7 +82,7 @@ function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
-    const detectSwipe = createSwipeDetector();
+
     async function start() {
       try {
         const vision = await FilesetResolver.forVisionTasks("/mediapipe");
@@ -120,21 +120,19 @@ function App() {
 
         const hand = result.landmarks[0];
         if (hand) {
-          // Palm centre: average of wrist + 4 knuckles (steadier than one point).
+          // Palm centre: steadier than a single landmark.
           const palm = [0, 5, 9, 13, 17].map((i) => hand[i]);
           const px = palm.reduce((s, p) => s + p.x, 0) / 5;
           const py = palm.reduce((s, p) => s + p.y, 0) / 5;
           const swipe = detectSwipe(px, py, now);
           if (swipe) console.log("SWIPE LEFT", Date.now());
-                    // ---- Swipe sequence recording ----
-          const point = { t: now, x: px, y: py };
 
-          // Keep a rolling buffer of the last 0.7 s.
+          // ---- Swipe sequence recording ----
+          const point = { t: now, x: px, y: py };
           const buf = seqBufferRef.current;
           buf.push(point);
           while (buf.length && now - buf[0].t > WINDOW_MS + 100) buf.shift();
 
-          // (a) Capturing ONE left swipe (key 6): collect 1 second of points.
           const cap = capturingRef.current;
           if (cap) {
             cap.points.push(point);
@@ -150,8 +148,6 @@ function App() {
               }
             }
           }
-
-          // (b) Recording non-swipes (key 7 held): save a window every 150 ms.
           if (
             negHeldRef.current &&
             now - lastNegSaveRef.current >= 150 &&
@@ -162,6 +158,7 @@ function App() {
             lastNegSaveRef.current = now;
             setSeqCounts((c) => ({ ...c, no_swipe: c.no_swipe + 1 }));
           }
+
           drawing.drawConnectors(hand, HandLandmarker.HAND_CONNECTIONS, {
             color: "#1ed760",
             lineWidth: 3,
@@ -171,20 +168,45 @@ function App() {
           const handedness = result.handedness[0]?.[0]?.categoryName;
           setStatus("Hand label: " + handedness);
 
-          // If a key is held and enough time has passed, save a sample.
+          // ---- Ask the backend what gesture this is ----
+          if (!predictBusyRef.current && now - lastPredictRef.current >= PREDICT_INTERVAL_MS) {
+            const f = normalizeLandmarks(hand, handedness);
+            if (f) {
+              predictBusyRef.current = true;
+              lastPredictRef.current = now;
+              fetch(API + "/predict", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ features: f }),
+              })
+                .then((r) => {
+                  if (!r.ok) throw new Error("HTTP " + r.status);
+                  return r.json();
+                })
+                .then((d) => setPrediction({ gesture: d.gesture, confidence: d.confidence }))
+                .catch((err) => {
+                  console.error("predict failed:", err);
+                  setPrediction({ gesture: "backend error: " + err.message, confidence: 0 });
+                })
+                .finally(() => { predictBusyRef.current = false; });
+            }
+          }
+
+          // ---- Static gesture recording ----
           const label = activeLabelRef.current;
           if (label && now - lastSaveRef.current >= SAVE_INTERVAL_MS) {
             const features = normalizeLandmarks(hand, handedness);
-            if (features) {                       // skip unusable frames
+            if (features) {
               samplesRef.current.push({ label, features });
               lastSaveRef.current = now;
               setCounts((prev) => ({ ...prev, [label]: prev[label] + 1 }));
             }
           }
-        } else { 
+        } else {
           seqBufferRef.current = [];
-          detectSwipe.reset();         
+          detectSwipe.reset();
           setStatus("No hand detected");
+          setPrediction((p) => (p.gesture === "no hand" ? p : { gesture: "no hand", confidence: 0 }));
         }
       }
       rafId = requestAnimationFrame(loop);
@@ -202,7 +224,6 @@ function App() {
     };
   }, []);
 
-  // Build a CSV (label + 63 feature columns) and download it.
   function downloadCsv() {
     const header = ["label", ...Array.from({ length: 63 }, (_, i) => "f" + i)];
     const rows = samplesRef.current.map((s) =>
@@ -223,17 +244,17 @@ function App() {
     setCounts(Object.fromEntries(CLASSES.map((c) => [c, 0])));
   }
 
-    // Removes the most recent 20 samples (a safety net for label mistakes).
   function undoLast() {
-    const removed = samplesRef.current.splice(-20);   // cut the last 20
+    const removed = samplesRef.current.splice(-20);
     if (removed.length === 0) return;
     setCounts((prev) => {
       const next = { ...prev };
-      for (const s of removed) next[s.label] -= 1;    // fix each counter
+      for (const s of removed) next[s.label] -= 1;
       return next;
     });
   }
-    function downloadSwipeCsv() {
+
+  function downloadSwipeCsv() {
     const header = ["label", ...Array.from({ length: 40 }, (_, i) => "s" + i)];
     const rows = seqSamplesRef.current.map((s) =>
       [s.label, ...s.features.map((v) => v.toFixed(5))].join(",")
@@ -268,6 +289,29 @@ function App() {
       </div>
 
       <p>{status}</p>
+
+      {/* The live gesture label: own background so it is always visible. */}
+      <div
+        style={{
+          minWidth: 320,
+          padding: "10px 24px",
+          margin: "6px 0",
+          borderRadius: 12,
+          background: "#191414",
+          color: "#1ed760",
+          fontSize: 28,
+          fontWeight: 700,
+          textAlign: "center",
+        }}
+      >
+        {prediction.gesture}
+        {prediction.confidence > 0 && (
+          <span style={{ fontSize: 16, marginLeft: 10, color: "#ffffff" }}>
+            {(prediction.confidence * 100).toFixed(0)}%
+          </span>
+        )}
+      </div>
+
       <p style={{ minHeight: 24, fontWeight: 700, color: recording ? "#e22134" : "inherit" }}>
         {recording ? "● RECORDING: " + recording : "Hold a key 1-5 to record"}
       </p>
@@ -279,7 +323,6 @@ function App() {
           style={{ position: "absolute", left: 0, top: 0 }} />
       </div>
 
-      {/* Live counters so you can see class balance while collecting. */}
       <table style={{ marginTop: 16, borderCollapse: "collapse" }}>
         <tbody>
           {CLASSES.map((c, i) => (
@@ -295,6 +338,7 @@ function App() {
           </tr>
         </tbody>
       </table>
+
       <p style={{ fontWeight: 700, color: seqMsg.startsWith("●") ? "#e22134" : "inherit" }}>
         {seqMsg}
       </p>
@@ -305,6 +349,7 @@ function App() {
           Download swipe CSV
         </button>
       </p>
+
       <div style={{ marginTop: 12, display: "flex", gap: 12 }}>
         <button onClick={downloadCsv} disabled={total === 0}>Download CSV</button>
         <button onClick={clearAll} disabled={total === 0}>Clear all</button>

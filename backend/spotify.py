@@ -169,3 +169,46 @@ def play_pause():
     if track and track["is_playing"]:
         return api_call("PUT", "/me/player/pause")
     return api_call("PUT", "/me/player/play")
+
+    # Saved volume, so a second pinch can restore it after muting.
+saved_volume = 50
+
+
+def next_track():
+    return api_call("POST", "/me/player/next")
+
+
+def previous_track():
+    return api_call("POST", "/me/player/previous")
+
+
+def toggle_mute():
+    # Spotify has no mute endpoint: we set volume to 0, then restore it.
+    global saved_volume
+    response = api_call("GET", "/me/player")
+    if response.status_code != 200 or not response.content:
+        return None                      # no active device
+    device = response.json().get("device") or {}
+    volume = device.get("volume_percent")
+    if volume is None:
+        return None                      # device doesn't support volume
+    if volume > 0:
+        saved_volume = volume            # remember it, then mute
+        return api_call("PUT", "/me/player/volume", params={"volume_percent": 0})
+    return api_call("PUT", "/me/player/volume",
+                    params={"volume_percent": saved_volume or 50})
+
+
+def like_current():
+    # Save the playing track to Liked Songs.
+    response = api_call("GET", "/me/player/currently-playing")
+    if response.status_code != 200 or not response.content:
+        return None
+    item = response.json().get("item")
+    if not item:
+        return None
+    # Spotify has been changing its library endpoints, so if this returns
+    # 403 or 404, we check the current docs together.
+        # Spotify's Feb 2026 API: save by URI via /me/library.
+    return api_call("PUT", "/me/library", params={"uris": "spotify:track:" + item["id"]})
+

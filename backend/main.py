@@ -135,3 +135,51 @@ def playpause():
     except PermissionError:
         raise HTTPException(status_code=401, detail="Not logged in. Visit /login first")
     return {"spotify_status": response.status_code}
+
+    # The doc's mapping: gesture -> action.
+GESTURE_ACTIONS = {
+    "open_palm": "play_pause",
+    "thumbs_up": "like",
+    "two_fingers": "next",
+    "swipe_left": "previous",
+    "pinch": "mute_toggle",
+}
+HANDLERS = {
+    "play_pause": spotify.play_pause,
+    "like": spotify.like_current,
+    "next": spotify.next_track,
+    "previous": spotify.previous_track,
+    "mute_toggle": spotify.toggle_mute,
+}
+
+
+class ControlIn(BaseModel):
+    gesture: str
+    action: str | None = None      # optional: defaults to the doc's mapping
+
+
+@app.post("/control")
+def control(body: ControlIn):
+    action = body.action or GESTURE_ACTIONS.get(body.gesture)
+    if action not in HANDLERS:
+        return {"status": "ignored", "current_track": None}
+    try:
+        response = HANDLERS[action]()
+        track = spotify.get_current_track()
+    except PermissionError:
+        return {"status": "not_logged_in", "current_track": None}
+
+    if response is None:
+        status = "no_device_or_unsupported"
+    elif response.status_code in (200, 202, 204):
+        status = "ok"
+    elif response.status_code == 404:
+        status = "no_active_device"
+    elif response.status_code == 403:
+        status = "forbidden_or_premium_required"
+        print("Spotify 403 body:", response.text)
+    elif response.status_code == 429:
+        status = "rate_limited"
+    else:
+        status = f"error_{response.status_code}"
+    return {"status": status, "current_track": track}

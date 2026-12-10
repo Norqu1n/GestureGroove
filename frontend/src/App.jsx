@@ -1,4 +1,5 @@
 import { createSwipeDetector } from "./swipe";
+import { createGestureFilter } from "./gestureFilter";
 import { resample, bestWindow, WINDOW_MS } from "./sequence";
 import { useRef, useEffect, useState } from "react";
 import {
@@ -34,6 +35,8 @@ function App() {
   const predictBusyRef = useRef(false);
   const lastPredictRef = useRef(0);
   const [prediction, setPrediction] = useState({ gesture: "waiting...", confidence: 0 });
+  const filterRef = useRef(createGestureFilter());
+  const [stable, setStable] = useState({ gesture: "none", progress: 0 });
 
   // --- Swipe sequence recording ---
   const seqBufferRef = useRef([]);
@@ -183,7 +186,12 @@ function App() {
                   if (!r.ok) throw new Error("HTTP " + r.status);
                   return r.json();
                 })
-                .then((d) => setPrediction({ gesture: d.gesture, confidence: d.confidence }))
+                .then((d) => {
+                  setPrediction({ gesture: d.gesture, confidence: d.confidence });
+                  const r = filterRef.current(d.gesture, d.confidence, performance.now());
+                  setStable({ gesture: r.stable, progress: r.progress });
+                  if (r.fire) console.log("WOULD FIRE:", r.fire);
+                })
                 .catch((err) => {
                   console.error("predict failed:", err);
                   setPrediction({ gesture: "backend error: " + err.message, confidence: 0 });
@@ -205,6 +213,8 @@ function App() {
         } else {
           seqBufferRef.current = [];
           detectSwipe.reset();
+          filterRef.current.reset();
+          setStable({ gesture: "none", progress: 0 });
           setStatus("No hand detected");
           setPrediction((p) => (p.gesture === "no hand" ? p : { gesture: "no hand", confidence: 0 }));
         }
@@ -286,6 +296,14 @@ function App() {
           introDuration={2}
           guides={false}
         />
+      </div>
+      <div style={{ width: 320, margin: "4px 0 8px" }}>
+        <div style={{ fontSize: 14, marginBottom: 4 }}>
+          Confirmed gesture: <b>{stable.gesture}</b>
+        </div>
+        <div style={{ height: 8, background: "#ddd", borderRadius: 4 }}>
+          <div style={{ height: 8, width: stable.progress * 100 + "%", background: "#1ed760", borderRadius: 4 }} />
+        </div>
       </div>
 
       <p>{status}</p>

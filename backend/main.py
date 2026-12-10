@@ -25,7 +25,7 @@ app.add_middleware(
 
 # Load the trained static-gesture model ONCE, at startup.
 # model.pkl contains the scaler and the MLP together.
-gesture_model = joblib.load("model.pkl")
+gesture_model = joblib.load("model_v2.pkl")
 # ---- Swipe ensemble (must match train_swipe_final.py exactly) ----
 def _feats(x):
     v = torch.zeros_like(x)

@@ -1,10 +1,10 @@
 // Turns noisy per-frame predictions into rare, deliberate events.
 
-const WINDOW = 7;          // look at the last 7 predictions
-const MIN_VOTES = 5;       // at least 5 of them must agree
-const MIN_CONF = 0.8;      // below this confidence, count the frame as "none"
-const HOLD_MS = 400;       // the gesture must stay stable this long
-const COOLDOWN_MS = 1200;  // minimum gap between two actions
+  const WINDOW = 7;          // look at the last 7 predictions
+  const MIN_VOTES = 5;       // at least 5 of them must agree
+  const MIN_CONF = 0.8;      // below this confidence, count the frame as "none"
+  const HOLD_MS = 400;       // the gesture must stay stable this long
+  const COOLDOWN_MS = 1200;  // minimum gap between two actions
 
 export function createGestureFilter() {
   let votes = [];

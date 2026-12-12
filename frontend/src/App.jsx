@@ -16,6 +16,9 @@ const KEY_TO_CLASS = { 1: "open_palm", 2: "thumbs_up", 3: "two_fingers", 4: "pin
 const SAVE_INTERVAL_MS = 100;
 const API = "http://127.0.0.1:8000";
 const PREDICT_INTERVAL_MS = 66;   // about 15 predictions per second
+const SWIPE_INTERVAL_MS = 50;     // check for a swipe 20 times a second
+const SWIPE_CONSEC = 1;           // windows in a row that must say "swipe"
+const SWIPE_COOLDOWN_MS = 800;    // after a swipe, ignore swipes for 0.8 s
 
 function App() {
   const videoRef = useRef(null);
@@ -37,6 +40,18 @@ function App() {
   const [prediction, setPrediction] = useState({ gesture: "waiting...", confidence: 0 });
   const filterRef = useRef(createGestureFilter());
   const [stable, setStable] = useState({ gesture: "none", progress: 0 });
+  const [lastAction, setLastAction] = useState("No action yet");
+  const [track, setTrack] = useState(null);
+  const [controlOn, setControlOn] = useState(true);
+  const controlOnRef = useRef(true);
+
+  // --- Live swipe ---
+  const swipeBusyRef = useRef(false);
+  const lastSwipeCheckRef = useRef(0);
+  const swipeHitsRef = useRef(0);
+  const lastSwipeFireRef = useRef(0);
+  const lockUntilRef = useRef(0);
+  const lastHandSeenRef = useRef(0);   // when a hand was last visible
 
   // --- Swipe sequence recording ---
   const seqBufferRef = useRef([]);
@@ -50,6 +65,7 @@ function App() {
   useEffect(() => {
     let handLandmarker = null;
     let rafId = 0;
+    let timerId = 0;
     let stream = null;
     let cancelled = false;
     let lastVideoTime = -1;
@@ -86,6 +102,64 @@ function App() {
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
 
+    // Tell the backend which gesture was confirmed, and show the outcome.
+    async function sendControl(gesture) {
+      if (!controlOnRef.current) return;
+      try {
+        const r = await fetch(API + "/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ gesture }),
+        });
+        const d = await r.json();
+        const hints = {
+          ok: "done",
+          not_logged_in: "not logged in: visit /login",
+          no_active_device: "no active device: press play in Spotify once",
+          no_device_or_unsupported: "this device does not support that",
+          forbidden_or_premium_required: "Spotify refused (403)",
+          rate_limited: "too many requests, slow down",
+        };
+        setLastAction(gesture + ": " + (hints[d.status] || d.status));
+        if (d.current_track) setTrack(d.current_track);
+      } catch {
+        setLastAction(gesture + ": backend offline");
+      }
+    }
+
+    // One place that triggers a swipe, whichever detector saw it.
+    function fireSwipe(source, p) {
+      const t = performance.now();
+      if (t - lastSwipeFireRef.current < SWIPE_COOLDOWN_MS) return;   // already fired
+      lastSwipeFireRef.current = t;
+      lockUntilRef.current = t + 1000;     // mute static gestures briefly
+      seqBufferRef.current = [];
+      swipeHitsRef.current = 0;
+      console.log("FIRE: swipe_left via", source, p ?? "");
+      sendControl("swipe_left");
+    }
+
+    // ---- Picture-in-Picture ----
+    // 1. Chrome's automatic PiP for camera pages (when you leave the tab).
+    try {
+      navigator.mediaSession.setActionHandler("enterpictureinpicture", () => {
+        videoRef.current?.requestPictureInPicture().catch(() => {});
+      });
+    } catch {
+      // Not supported in this browser. The "Float video" button still works.
+    }
+    // 2. Fallback: try to float when the page becomes hidden.
+    //    Browsers often block this without a click, so we log the result.
+    function onVisibility() {
+      if (document.hidden && !document.pictureInPictureElement) {
+        videoRef.current
+          ?.requestPictureInPicture()
+          .then(() => console.log("PiP opened"))
+          .catch((e) => console.log("PiP blocked:", e.name));
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibility);
+
     async function start() {
       try {
         const vision = await FilesetResolver.forVisionTasks("/mediapipe");
@@ -105,6 +179,19 @@ function App() {
         console.error(err);
         setStatus("Error: " + err.message);
       }
+    }
+
+    // Run the loop on the screen refresh when visible. requestAnimationFrame
+    // stops when the page is hidden, so a timer runs as a backup. Whichever
+    // fires first runs the loop and cancels the other.
+    function schedule() {
+      rafId = requestAnimationFrame(tick);
+      timerId = setTimeout(tick, 50);
+    }
+    function tick() {
+      cancelAnimationFrame(rafId);
+      clearTimeout(timerId);
+      loop();
     }
 
     function loop() {
@@ -127,8 +214,11 @@ function App() {
           const palm = [0, 5, 9, 13, 17].map((i) => hand[i]);
           const px = palm.reduce((s, p) => s + p.x, 0) / 5;
           const py = palm.reduce((s, p) => s + p.y, 0) / 5;
+
+          // Start-to-end swipe rule: works even with only a few frames.
+          lastHandSeenRef.current = now;
           const swipe = detectSwipe(px, py, now);
-          if (swipe) console.log("SWIPE LEFT", Date.now());
+          if (swipe) fireSwipe("rule");
 
           // ---- Swipe sequence recording ----
           const point = { t: now, x: px, y: py };
@@ -162,6 +252,37 @@ function App() {
             setSeqCounts((c) => ({ ...c, no_swipe: c.no_swipe + 1 }));
           }
 
+          // ---- Live swipe detection (LSTM, second chance) ----
+          const win = buf.filter((p) => now - p.t <= WINDOW_MS);
+          if (
+            win.length > 5 &&
+            win[win.length - 1].t - win[0].t >= WINDOW_MS - 100 &&
+            !swipeBusyRef.current &&
+            now - lastSwipeCheckRef.current >= SWIPE_INTERVAL_MS &&
+            now - lastSwipeFireRef.current >= SWIPE_COOLDOWN_MS
+          ) {
+            swipeBusyRef.current = true;
+            lastSwipeCheckRef.current = now;
+            fetch(API + "/predict_swipe", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ sequence: resample(win) }),
+            })
+              .then((r) => {
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                return r.json();
+              })
+              .then((d) => {
+                // Only print when the model is at least a bit interested.
+                if (d.confidence > 0.3) console.log("swipe p =", d.confidence);
+                swipeHitsRef.current =
+                  d.gesture === "swipe_left" ? swipeHitsRef.current + 1 : 0;
+                if (swipeHitsRef.current >= SWIPE_CONSEC) fireSwipe("lstm", d.confidence);
+              })
+              .catch(() => { swipeHitsRef.current = 0; })
+              .finally(() => { swipeBusyRef.current = false; });
+          }
+
           drawing.drawConnectors(hand, HandLandmarker.HAND_CONNECTIONS, {
             color: "#1ed760",
             lineWidth: 3,
@@ -190,7 +311,14 @@ function App() {
                   setPrediction({ gesture: d.gesture, confidence: d.confidence });
                   const r = filterRef.current(d.gesture, d.confidence, performance.now());
                   setStable({ gesture: r.stable, progress: r.progress });
-                  if (r.fire) console.log("WOULD FIRE:", r.fire);
+                  if (r.fire) {
+                    if (performance.now() < lockUntilRef.current) {
+                      console.log("suppressed during swipe:", r.fire);
+                    } else {
+                      console.log("FIRE:", r.fire);
+                      sendControl(r.fire);
+                    }
+                  }
                 })
                 .catch((err) => {
                   console.error("predict failed:", err);
@@ -211,15 +339,19 @@ function App() {
             }
           }
         } else {
-          seqBufferRef.current = [];
-          detectSwipe.reset();
+          // Forget the swipe history only if the hand has been gone for a while.
+          // A short loss in the middle of a fast swipe must keep the start point.
+          if (now - lastHandSeenRef.current > 400) {
+            seqBufferRef.current = [];
+            detectSwipe.reset();
+          }
           filterRef.current.reset();
           setStable({ gesture: "none", progress: 0 });
           setStatus("No hand detected");
           setPrediction((p) => (p.gesture === "no hand" ? p : { gesture: "no hand", confidence: 0 }));
         }
       }
-      rafId = requestAnimationFrame(loop);
+      schedule();
     }
 
     start();
@@ -227,12 +359,19 @@ function App() {
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
+      clearTimeout(timerId);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
+      document.removeEventListener("visibilitychange", onVisibility);
+      try { navigator.mediaSession.setActionHandler("enterpictureinpicture", null); } catch { /* ignore */ }
       if (stream) stream.getTracks().forEach((t) => t.stop());
       if (handLandmarker) handLandmarker.close();
     };
   }, []);
+
+  function floatVideo() {
+    videoRef.current?.requestPictureInPicture().catch((e) => console.log("PiP blocked:", e.name));
+  }
 
   function downloadCsv() {
     const header = ["label", ...Array.from({ length: 63 }, (_, i) => "f" + i)];
@@ -297,6 +436,7 @@ function App() {
           guides={false}
         />
       </div>
+
       <div style={{ width: 320, margin: "4px 0 8px" }}>
         <div style={{ fontSize: 14, marginBottom: 4 }}>
           Confirmed gesture: <b>{stable.gesture}</b>
@@ -306,9 +446,28 @@ function App() {
         </div>
       </div>
 
+      <div style={{ width: 320, fontSize: 14, margin: "0 0 8px" }}>
+        <div>Last action: <b>{lastAction}</b></div>
+        <div>
+          Now playing:{" "}
+          <b>{track ? track.name + " , " + track.artist : "nothing detected"}</b>
+          {track && !track.is_playing ? " (paused)" : ""}
+        </div>
+        <label style={{ cursor: "pointer" }}>
+          <input
+            type="checkbox"
+            checked={controlOn}
+            onChange={(e) => {
+              setControlOn(e.target.checked);
+              controlOnRef.current = e.target.checked;
+            }}
+          />{" "}
+          Control Spotify
+        </label>
+      </div>
+
       <p>{status}</p>
 
-      {/* The live gesture label: own background so it is always visible. */}
       <div
         style={{
           minWidth: 320,
@@ -369,6 +528,7 @@ function App() {
       </p>
 
       <div style={{ marginTop: 12, display: "flex", gap: 12 }}>
+        <button onClick={floatVideo}>Float video</button>
         <button onClick={downloadCsv} disabled={total === 0}>Download CSV</button>
         <button onClick={clearAll} disabled={total === 0}>Clear all</button>
         <button onClick={undoLast} disabled={total === 0}>Undo last 20</button>

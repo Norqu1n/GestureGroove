@@ -3,6 +3,8 @@ import base64
 import time
 import requests
 import hashlib
+import json
+from pathlib import Path
 import secrets
 from urllib.parse import urlencode
 
@@ -68,7 +70,34 @@ TOKEN_URL = "https://accounts.spotify.com/api/token"
 
 # Where we keep tokens while the server runs (memory only for now).
 # "expires_at" is the clock time after which the access token is stale.
-tokens = {"access": None, "refresh": None, "expires_at": 0}
+# Store Spotify tokens beside this Python file.
+TOKEN_FILE = Path(__file__).resolve().parent / ".spotify_tokens.json"
+
+
+def save_tokens():
+    TOKEN_FILE.write_text(json.dumps(tokens))
+    try:
+        os.chmod(TOKEN_FILE, 0o600)
+    except OSError:
+        pass
+
+
+def load_tokens():
+    if TOKEN_FILE.exists():
+        try:
+            data = json.loads(TOKEN_FILE.read_text())
+            return {
+                "access": data.get("access"),
+                "refresh": data.get("refresh"),
+                "expires_at": data.get("expires_at", 0),
+            }
+        except (json.JSONDecodeError, OSError):
+            print("Could not load saved Spotify tokens.")
+
+    return {"access": None, "refresh": None, "expires_at": 0}
+
+
+tokens = load_tokens()
 
 
 def handle_callback(code, state):
@@ -98,9 +127,10 @@ def handle_callback(code, state):
 
     # 3. Save the tokens.
     tokens["access"] = data["access_token"]
-    tokens["refresh"] = data["refresh_token"]
-    # expires_in is seconds (about 3600). We subtract 30 as a safety margin.
+    tokens["refresh"] = data.get("refresh_token")
     tokens["expires_at"] = time.time() + data["expires_in"] - 30
+
+    save_tokens()
 
 
 def is_logged_in():
@@ -113,8 +143,9 @@ API = "https://api.spotify.com/v1"
 
 
 def refresh_access_token():
-    # The access token lasts about 1 hour. The refresh token gets a new
-    # one without asking you to log in again.
+    if not tokens["refresh"]:
+        raise PermissionError("Spotify authorization required")
+
     response = requests.post(
         TOKEN_URL,
         data={
@@ -124,20 +155,74 @@ def refresh_access_token():
         },
         timeout=10,
     )
+
+    if response.status_code == 400:
+        error = response.json().get("error")
+
+        if error == "invalid_grant":
+            tokens.update({
+                "access": None,
+                "refresh": None,
+                "expires_at": 0,
+            })
+            save_tokens()
+            raise PermissionError("Spotify authorization expired. Please log in again.")
+
     response.raise_for_status()
+
     data = response.json()
+
     tokens["access"] = data["access_token"]
-    # Spotify only sometimes sends a new refresh token, so keep the old one otherwise.
     tokens["refresh"] = data.get("refresh_token", tokens["refresh"])
     tokens["expires_at"] = time.time() + data["expires_in"] - 30
 
+    save_tokens()
+
+
+def ensure_authenticated():
+    """Check saved credentials and refresh the access token if needed."""
+    if not is_logged_in():
+        return False
+
+    if tokens["access"] and time.time() < tokens["expires_at"]:
+        return True
+
+    try:
+        refresh_access_token()
+        return True
+
+    except PermissionError:
+        return False
+
+    except requests.HTTPError as error:
+        print(f"Spotify refresh failed: {error}")
+
+        # Only discard credentials when Spotify rejects them.
+        if error.response is not None and error.response.status_code in (400, 401):
+            try:
+                data = error.response.json()
+                if data.get("error") == "invalid_grant":
+                    tokens.update({
+                        "access": None,
+                        "refresh": None,
+                        "expires_at": 0
+                    })
+                    save_tokens()
+            except ValueError:
+                pass
+
+        return False
+
+    except requests.RequestException as error:
+        print(f"Spotify connection error: {error}")
+        return False
+
+
 
 def api_call(method, path, **kwargs):
-    # One helper for every Spotify request, so the token logic lives in one place.
-    if not is_logged_in():
-        raise PermissionError("Not logged in")
-    if time.time() >= tokens["expires_at"]:
-        refresh_access_token()   # token is stale, get a fresh one first
+    if not ensure_authenticated():
+        raise PermissionError("Spotify login required")
+
     return requests.request(
         method,
         API + path,

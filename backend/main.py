@@ -1,5 +1,10 @@
 import time
+from fastapi.responses import StreamingResponse
+import threading
 
+import subprocess
+import requests
+from vision.camera_service import CameraService
 import json
 import torch
 import torch.nn as nn
@@ -13,6 +18,7 @@ from pydantic import BaseModel, Field
 import spotify
 
 app = FastAPI()
+camera_service = CameraService()
 
 # Allow the React page (port 5173) to call this server (port 8000).
 # Browsers block cross-origin calls unless the server says it's OK.
@@ -53,7 +59,45 @@ swipe_threshold = json.load(open("swipe_config_final.json"))["threshold"]
 def health():
     return {"status": "ok", "spotify_logged_in": spotify.is_logged_in()}
 
+@app.post("/vision/start")
+def start_vision():
+    camera_service.start()
+    return {"status": "camera_started"}
 
+
+@app.post("/vision/stop")
+def stop_vision():
+    camera_service.stop()
+    return {"status": "camera_stopped"}
+
+
+@app.get("/vision/latest")
+def get_latest_vision():
+    return camera_service.get_latest()
+
+
+def generate_video():
+    while True:
+        frame = camera_service.get_frame()
+
+        if frame is None:
+            time.sleep(0.03)
+            continue
+
+        yield (
+            b"--frame\r\n"
+            b"Content-Type: image/jpeg\r\n\r\n"
+            + frame
+            + b"\r\n"
+        )
+
+
+@app.get("/video_feed")
+def video_feed():
+    return StreamingResponse(
+        generate_video(),
+        media_type="multipart/x-mixed-replace; boundary=frame"
+    )
 # ---------- Gesture prediction ----------
 
 class PredictIn(BaseModel):
@@ -106,6 +150,9 @@ def predict_swipe(body: SwipeIn):
 
 @app.get("/login")
 def login():
+    if spotify.ensure_authenticated():
+        return RedirectResponse("http://127.0.0.1:5173")
+
     return RedirectResponse(spotify.build_login_url())
 
 
@@ -113,11 +160,23 @@ def login():
 def callback(code: str = None, state: str = None, error: str = None):
     if error or not code or not state:
         raise HTTPException(status_code=400, detail=f"Login failed: {error}")
+
     try:
         spotify.handle_callback(code, state)
-    except ValueError as e:
+    except (ValueError, requests.RequestException) as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return {"message": "Spotify connected. You can close this tab."}
+
+    try:
+        subprocess.Popen(
+            ["/usr/bin/spotify"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True
+        )
+    except Exception as e:
+        print(f"Could not launch Spotify desktop: {e}")
+
+    return RedirectResponse("http://127.0.0.1:5173")
 
 
 @app.get("/current")

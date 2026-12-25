@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+
+PROJECT_DIR="$HOME/GestureGroove"
+
+# Start FastAPI backend
+cd "$PROJECT_DIR/backend"
+source .venv/bin/activate
+export QT_QPA_PLATFORM=xcb
+
+uvicorn main:app --reload &
+BACKEND_PID=$!
+
+# Start React frontend
+cd "$PROJECT_DIR/frontend"
+npm run dev &
+FRONTEND_PID=$!
+
+# Stop both when this script exits
+cleanup() {
+    echo "Stopping GestureGroove..."
+    kill "$BACKEND_PID" "$FRONTEND_PID" 2>/dev/null
+}
+
+trap cleanup EXIT INT TERM
+
+wait

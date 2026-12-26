@@ -5,3 +5,4 @@ node_modules/
 
 .env
 backend/.spotify_tokens.json
+*.save

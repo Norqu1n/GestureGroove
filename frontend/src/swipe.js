@@ -42,3 +42,5 @@ export function createSwipeDetector() {
   update.reset = () => { buffer = []; };
   return update;
 }
+
+

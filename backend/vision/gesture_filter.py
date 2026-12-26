@@ -3,8 +3,8 @@ from collections import deque
 
 WINDOW = 7
 MIN_VOTES = 5
-MIN_CONF = 0.8
-HOLD_MS = 700
+MIN_CONF = 0.7
+HOLD_MS = 400
 COOLDOWN_MS = 1200
 
 

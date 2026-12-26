@@ -178,11 +178,8 @@ class CameraService:
                             self.model.classes_[best_index]
                         )
 
-                        raw_gesture = (
-                            prediction
-                            if confidence >= 0.75
-                            else "none"
-                        )
+                        # The filter applies the confidence threshold itself.
+                        raw_gesture = prediction
 
                         filter_result = self.gesture_filter.update(
                             raw_gesture,

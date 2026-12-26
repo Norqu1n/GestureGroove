@@ -77,13 +77,21 @@ def get_latest_vision():
 
 
 def generate_video():
+    last = None
+    idle_since = time.monotonic()
+
     while True:
         frame = camera_service.get_frame()
 
-        if frame is None:
-            time.sleep(0.03)
+        # Only send NEW frames, and don't spin the CPU while waiting.
+        if frame is None or frame is last:
+            if time.monotonic() - idle_since > 10:
+                return          # camera stopped: end this stream
+            time.sleep(0.01)
             continue
 
+        last = frame
+        idle_since = time.monotonic()
         yield (
             b"--frame\r\n"
             b"Content-Type: image/jpeg\r\n\r\n"

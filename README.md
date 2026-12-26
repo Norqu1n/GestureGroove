@@ -21,8 +21,6 @@
 
 ---
 
-![GestureGroove dashboard](docs/dashboard.png)
-
 </div>
 
 ## 📌 Problem & Overview

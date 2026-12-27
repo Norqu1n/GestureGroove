@@ -378,10 +378,8 @@ USER'S DEVICE                           CLOUD (stateless, scaled horizontally)
 
 * **Spotify Premium is needed for playback control** (play/pause, next, previous, mute) and an active playback device is required. Gesture recognition and the dashboard work without it. Volume control is not available on every device.
 * **Every user needs their own Spotify app** (Client ID), because apps in development mode only allow listed accounts.
-* **Swipe needs a clear, continuous sideways movement.** The hand must already be visible for about a second, and a swipe that starts or ends at the frame edge, or a very fast flick, may be missed. These checks trade some recall for fewer accidental "previous track" actions.
 * Trained mainly on one person's hands, so other users may see lower accuracy.
 * The dataset was recorded with the browser's MediaPipe, while detection now runs in Python. The Python path has not been measured separately.
-* Swipe detection and Spotify firing are currently done by the web page, so it must stay open.
 * The **Exit** button closes the tab only if the browser allows scripts to close it; otherwise it shows a "stopped" screen. The servers always stop.
 * One hand at a time.
 

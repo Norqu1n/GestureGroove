@@ -19,6 +19,29 @@ if (-not (Test-Path (Join-Path $Frontend "node_modules"))) {
     Write-Host "  cd frontend; npm install"
     exit 1
 }
+# First-time setup: make sure a Spotify Client ID is configured.
+$EnvFile = Join-Path $Backend ".env"
+$hasId = $false
+if (Test-Path $EnvFile) {
+    $text = Get-Content $EnvFile -Raw
+    $hasId = ($text -match "SPOTIFY_CLIENT_ID\s*=\s*\S+") -and ($text -notmatch "your_client_id")
+}
+
+if (-not $hasId) {
+    Write-Host ""
+    Write-Host "First-time setup: GestureGroove needs your own Spotify app." -ForegroundColor Yellow
+    Write-Host "  1. Open https://developer.spotify.com/dashboard and create an app"
+    Write-Host "  2. Tick 'Web API' and add this Redirect URI:  http://127.0.0.1:8000/callback"
+    Write-Host "  3. Open the app's Settings and copy the Client ID"
+    Write-Host ""
+    $id = (Read-Host "Paste your Spotify Client ID").Trim()
+    if (-not $id) {
+        Write-Host "No Client ID entered." -ForegroundColor Red
+        exit 1
+    }
+    Set-Content -Path $EnvFile -Value "SPOTIFY_CLIENT_ID=$id" -Encoding ascii
+    Write-Host "Saved to backend\.env" -ForegroundColor Green
+}
 
 # IDs of the processes listening on a port.
 function Get-PortOwner($Port) {

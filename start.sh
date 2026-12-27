@@ -122,6 +122,26 @@ PROJECT_DIR="$HOME/GestureGroove"
 BACKEND_DIR="$PROJECT_DIR/backend"
 FRONTEND_DIR="$PROJECT_DIR/frontend"
 
+# First-time setup: make sure a Spotify Client ID is configured.
+ENV_FILE="$BACKEND_DIR/.env"
+if ! grep -qE '^SPOTIFY_CLIENT_ID=[^[:space:]]+' "$ENV_FILE" 2>/dev/null \
+   || grep -q 'your_client_id' "$ENV_FILE"; then
+    echo ""
+    echo "First-time setup: GestureGroove needs your own Spotify app."
+    echo "  1. Open https://developer.spotify.com/dashboard and create an app"
+    echo "  2. Tick 'Web API' and add this Redirect URI:  http://127.0.0.1:8000/callback"
+    echo "  3. Open the app's Settings and copy the Client ID"
+    echo ""
+    read -rp "Paste your Spotify Client ID: " CLIENT_ID
+    CLIENT_ID="$(echo "$CLIENT_ID" | tr -d '[:space:]')"
+    if [ -z "$CLIENT_ID" ]; then
+        echo "No Client ID entered."
+        exit 1
+    fi
+    printf 'SPOTIFY_CLIENT_ID=%s\n' "$CLIENT_ID" > "$ENV_FILE"
+    echo "Saved to backend/.env"
+fi
+
 BACKEND_PID=""
 FRONTEND_PID=""
 CLEANED=0
@@ -251,4 +271,9 @@ echo "Frontend: http://127.0.0.1:5173"
 echo "Backend:  http://127.0.0.1:8000"
 echo ""
 echo "Press Ctrl+C to stop everything."
-wait
+
+# Run until Ctrl+C, or until either server stops (for example the Exit button).
+while kill -0 "$BACKEND_PID" 2>/dev/null && kill -0 "$FRONTEND_PID" 2>/dev/null; do
+    sleep 1
+done
+echo "A server stopped, shutting down."

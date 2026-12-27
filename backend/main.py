@@ -1,7 +1,9 @@
 import time
 from fastapi.responses import StreamingResponse
 import threading
-
+import os
+import threading
+from fastapi import Request
 import subprocess
 import requests
 from vision.camera_service import CameraService
@@ -54,6 +56,34 @@ for state in torch.load("swipe_lstm_final.pt"):
     m.eval()                                   # inference mode
     swipe_models.append(m)
 swipe_threshold = json.load(open("swipe_config_final.json"))["threshold"]
+
+SHUTDOWN_ORIGINS = {"http://localhost:5173", "http://127.0.0.1:5173"}
+
+
+@app.post("/shutdown")
+def shutdown(request: Request):
+    # Stopping the app is dangerous, so only the dashboard on THIS computer may do it.
+    # A random website cannot: the custom header forces a CORS preflight, which only
+    # our own frontend origin passes, and we check the origin and client address too.
+    client = request.client.host if request.client else ""
+    origin = request.headers.get("origin", "")
+
+    if client not in ("127.0.0.1", "::1"):
+        raise HTTPException(status_code=403, detail="Local requests only")
+    if origin not in SHUTDOWN_ORIGINS:
+        raise HTTPException(status_code=403, detail="Origin not allowed")
+    if request.headers.get("x-gesturegroove") != "shutdown":
+        raise HTTPException(status_code=403, detail="Missing header")
+
+    def stop():
+        try:
+            camera_service.stop()      # release the webcam first
+        finally:
+            os._exit(0)                # then end the whole process
+
+    # Wait half a second so this reply reaches the browser before we exit.
+    threading.Timer(0.5, stop).start()
+    return {"status": "shutting_down"}
 
 @app.get("/health")
 def health():

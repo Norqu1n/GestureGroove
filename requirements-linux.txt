@@ -1,0 +1,6 @@
+# Linux: the default PyPI torch wheel pulls in several GB of NVIDIA/CUDA
+# packages. This project only needs CPU, so install the CPU build FIRST
+# (see the README), then this file. pip sees torch as already installed.
+-r requirements-base.txt
+-r requirements-dev.txt
+torch==2.15.0

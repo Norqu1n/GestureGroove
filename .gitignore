@@ -2,7 +2,7 @@
 __pycache__/
 
 node_modules/
-
+start.sh.save
 .env
 backend/.spotify_tokens.json
 *.save

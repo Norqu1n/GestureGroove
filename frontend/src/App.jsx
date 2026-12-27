@@ -9,7 +9,7 @@ import { bestWindow, resample, WINDOW_MS } from "./sequence";
 import { createSwipeDetector } from "./swipe";
 
 const CLASSES = ["open_palm", "thumbs_up", "two_fingers", "pinch", "none"];
-
+const CONFIRM_EXIT = true;  
 const KEY_TO_CLASS = {
   1: "open_palm",
   2: "thumbs_up",
@@ -39,7 +39,8 @@ const LABEL = { fontSize: 12, color: "#b3b3b3", letterSpacing: 1 };
 function App() {
   const [status, setStatus] = useState("Loading hand model...");
   const [fx, setFx] = useState(true);
-
+  const [exiting, setExiting] = useState(false);
+  const [stopped, setStopped] = useState(false);
   // --- Developer tools (recorder) ---
   const [showDev, setShowDev] = useState(false);
   const showDevRef = useRef(false);
@@ -458,7 +459,50 @@ function App() {
       window.removeEventListener("keyup", onKeyUp);
     };
   }, []);
+    // EXIT: stop the app, then close this tab
+  async function exitApp() {
+    if (exiting) return;
 
+    if (
+      CONFIRM_EXIT &&
+      !window.confirm("Exit GestureGroove? This closes the page and stops the camera and the servers.")
+    ) {
+      return;
+    }
+
+    setExiting(true);
+
+    // Stop reacting to gestures immediately.
+    isConnectedRef.current = false;
+    setIsConnected(false);
+
+    // Close the floating camera window, if it is open.
+    try {
+      pipWindowRef.current?.close();
+    } catch {
+      // ignore
+    }
+
+    // Ask the backend to stop. A short timeout so a dead backend cannot hang the page.
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2500);
+
+      await fetch(API + "/shutdown", {
+        method: "POST",
+        headers: { "X-GestureGroove": "shutdown" },
+        signal: controller.signal,
+      });
+
+      clearTimeout(timer);
+    } catch {
+      // The backend may already be gone. Carry on and close the page.
+    }
+
+    // Browsers only let a script close some tabs, so also show a message.
+    window.close();
+    setStopped(true);
+  }
   // DOWNLOAD STATIC GESTURE CSV
   function downloadCsv() {
     const header = ["label", ...Array.from({ length: 63 }, (_, i) => "f" + i)];
@@ -512,7 +556,29 @@ function App() {
   const activeKey = flash || (stable.gesture !== "none" ? stable.gesture : null);
   const noHand = status === "No hand detected";
   const videoSrc = API + "/video_feed?k=" + streamKey;
-
+  if (stopped) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          background: "#0b0b0b",
+          color: "#ffffff",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 12,
+          textAlign: "center",
+          padding: 24,
+        }}
+      >
+        <div style={{ fontSize: 28, fontWeight: 700, color: GREEN }}>GestureGroove has stopped</div>
+        <div style={{ color: "#b3b3b3" }}>
+          The camera and the servers are shut down. You can close this tab.
+        </div>
+      </div>
+    );
+  }
   return (
     <div
       style={{
@@ -529,6 +595,29 @@ function App() {
       )}
 
       <div style={{ position: "relative", zIndex: 2, padding: "16px 20px 40px" }}>
+        {/* EXIT BUTTON (top right) */}
+        <button
+          onClick={exitApp}
+          disabled={exiting}
+          title="Close this page and stop GestureGroove"
+          style={{
+            position: "fixed",
+            top: 16,
+            right: 20,
+            zIndex: 20,
+            padding: "8px 18px",
+            borderRadius: 24,
+            border: "1px solid " + RED,
+            background: "rgba(226, 33, 52, 0.15)",
+            color: "#ff6b78",
+            fontSize: 14,
+            fontWeight: 700,
+            cursor: exiting ? "wait" : "pointer",
+            opacity: exiting ? 0.6 : 1,
+          }}
+        >
+          {exiting ? "Stopping..." : " Exit"}
+        </button>
         {/* HEADER */}
         <div
           style={{

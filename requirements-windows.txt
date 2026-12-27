@@ -1,0 +1,5 @@
+# Windows: the standard PyPI torch wheel is a CPU build (your machine
+# reported 2.15.0+cpu), so a plain pin is enough.
+-r requirements-base.txt
+-r requirements-dev.txt
+torch==2.15.0

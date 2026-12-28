@@ -264,19 +264,21 @@ Project location: any folder
 
 ```powershell
 # Clone
-cd $HOME
+cd $HOME 
+*(or if you want to place this project somewhere else use cd <folder location>)*
 git clone https://github.com/Norqu1n/GestureGroove.git
 cd GestureGroove
 
 # Backend
-cd backend
-.venv\Scripts\activate
+cd .\backend
+py -m venv .venv
 *(Note: If you installed Python via the Microsoft Store or Conda, use python -m venv .venv instead.)*
 .\.venv\Scripts\Activate.ps1
+cd ..
 pip install -r requirements-windows.txt
 
 # Frontend
-cd ..\frontend
+cd .\frontend
 npm install
 
 # Run

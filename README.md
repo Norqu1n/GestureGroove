@@ -270,7 +270,8 @@ cd GestureGroove
 
 # Backend
 cd backend
-py -m venv .venv
+.venv\Scripts\activate
+*(Note: If you installed Python via the Microsoft Store or Conda, use python -m venv .venv instead.)*
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements-windows.txt
 

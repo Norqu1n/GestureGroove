@@ -6,3 +6,8 @@ start.sh.save
 .env
 backend/.spotify_tokens.json
 *.save
+.env.*
+!.env.example
+backend/.venv/
+frontend/node_modules/
+frontend/dist/

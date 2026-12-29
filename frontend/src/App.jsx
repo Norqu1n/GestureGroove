@@ -26,6 +26,39 @@ const SAVE_INTERVAL_MS = 100;
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 const WS = import.meta.env.VITE_WS_URL || "ws://127.0.0.1:8000";
 
+// Get the current Supabase access token for protected HTTP requests.
+async function getAuthHeaders(extra = {}) {
+  const { data, error } = await supabase.auth.getSession();
+
+  if (error) throw error;
+
+  const token = data?.session?.access_token;
+
+  if (!token) {
+    throw new Error("Login session expired. Please sign in again.");
+  }
+
+  return {
+    ...extra,
+    Authorization: `Bearer ${token}`,
+  };
+}
+
+// Get the current Supabase access token for WebSocket authentication.
+async function getAccessToken() {
+  const { data, error } = await supabase.auth.getSession();
+
+  if (error) throw error;
+
+  const token = data?.session?.access_token;
+
+  if (!token) {
+    throw new Error("Login session expired. Please sign in again.");
+  }
+
+  return token;
+}
+
 const SWIPE_INTERVAL_MS = 50;
 const SWIPE_COOLDOWN_MS = 800;
 
@@ -40,6 +73,7 @@ const GUIDE = [
 const GREEN = "#1ed760";
 const RED = "#e22134";
 const SPOT = "rgba(30, 215, 96, 0.18)";
+
 const LABEL = {
   fontSize: 12,
   color: "#b3b3b3",
@@ -121,7 +155,6 @@ function GestureGrooveApp() {
     setConnectionBusy(true);
 
     if (isConnectedRef.current) {
-      // DISCONNECT
       isConnectedRef.current = false;
       setIsConnected(false);
 
@@ -150,7 +183,6 @@ function GestureGrooveApp() {
         "Press 6 then swipe left. Hold 7 for non-swipes."
       );
     } else {
-      // RECONNECT
       seqBufferRef.current = [];
       capturingRef.current = null;
       negHeldRef.current = false;
@@ -245,7 +277,8 @@ function GestureGrooveApp() {
 
     const detectSwipe = createSwipeDetector();
 
-    // Send confirmed gesture to backend
+    // Send confirmed gesture to backend.
+    // Spotify control is not active until per-user Spotify OAuth is implemented.
     async function sendControl(gesture) {
       if (!isConnectedRef.current) return;
 
@@ -255,32 +288,40 @@ function GestureGrooveApp() {
       try {
         const r = await fetch(API + "/control", {
           method: "POST",
-          headers: {
+          headers: await getAuthHeaders({
             "Content-Type": "application/json",
-          },
+          }),
           body: JSON.stringify({ gesture }),
         });
 
         const d = await r.json();
 
+        if (!r.ok) {
+          setLastAction(
+            gesture + ": " + (d.detail || "Spotify integration unavailable")
+          );
+          return;
+        }
+
         const hints = {
           ok: "done",
-          not_logged_in: "not logged in: visit /login",
-          no_active_device: "no active device: press play in Spotify once",
+          not_logged_in: "not logged in",
+          no_active_device: "no active device",
           no_device_or_unsupported: "this device does not support that",
-          forbidden_or_premium_required: "Spotify refused (403)",
+          forbidden_or_premium_required: "Spotify refused the request",
           rate_limited: "too many requests, slow down",
         };
 
         setLastAction(
-          gesture + ": " + (hints[d.status] || d.status)
+          gesture + ": " + (hints[d.status] || d.status || "completed")
         );
 
         if (d.current_track) {
           setTrack(d.current_track);
         }
-      } catch {
-        setLastAction(gesture + ": backend offline");
+      } catch (error) {
+        console.error("Gesture control request failed:", error);
+        setLastAction(gesture + ": backend unavailable");
       }
     }
 
@@ -351,7 +392,7 @@ function GestureGrooveApp() {
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
 
-    // Poll the current visitor's vision session
+    // Poll the current visitor's vision session.
     async function pollVision() {
       if (cancelled || busy || !isConnectedRef.current) return;
 
@@ -362,18 +403,20 @@ function GestureGrooveApp() {
         if (!sessionId) return;
 
         const response = await fetch(
-          API + "/vision/session/" + sessionId + "/latest"
+          API + "/vision/session/" + sessionId + "/latest",
+          {
+            headers: await getAuthHeaders(),
+          }
         );
 
         if (!response.ok) {
-          throw new Error("Vision API unavailable");
+          throw new Error("Vision API unavailable: " + response.status);
         }
 
         const data = await response.json();
 
         if (cancelled || !isConnectedRef.current) return;
 
-        // Do not replay an event from before polling started
         if (firstPoll) {
           lastEventId = data.event_id;
           firstPoll = false;
@@ -536,16 +579,16 @@ function GestureGrooveApp() {
 
               fetch(API + "/predict_swipe", {
                 method: "POST",
-                headers: {
+                headers: await getAuthHeaders({
                   "Content-Type": "application/json",
-                },
+                }),
                 body: JSON.stringify({
                   sequence: resample(recent),
                 }),
               })
                 .then((r) => {
                   if (!r.ok) {
-                    throw new Error("Swipe prediction failed");
+                    throw new Error("Swipe prediction failed: " + r.status);
                   }
 
                   return r.json();
@@ -592,28 +635,13 @@ function GestureGrooveApp() {
       }
     }
 
-    // Update currently playing track
+    // Spotify track polling is intentionally disabled.
+    // The backend does not yet have per-user Spotify OAuth.
     async function updateTrack() {
-      if (!isConnectedRef.current) return;
-
-      try {
-        const r = await fetch(API + "/current");
-
-        if (!isConnectedRef.current) return;
-
-        if (r.ok) {
-          const d = await r.json();
-
-          if (isConnectedRef.current && d.current_track) {
-            setTrack(d.current_track);
-          }
-        }
-      } catch {
-        // Spotify may not be connected yet.
-      }
+      // Multi-user Spotify integration will be enabled separately.
     }
 
-    // Start browser webcam and backend vision session
+    // Start browser webcam and backend vision session.
     async function startBrowserVision() {
       manuallyStopped = false;
 
@@ -661,19 +689,28 @@ function GestureGrooveApp() {
 
         const sessionResponse = await fetch(API + "/vision/session", {
           method: "POST",
+          headers: await getAuthHeaders(),
         });
 
         if (!sessionResponse.ok) {
-          throw new Error("Could not create vision session");
+          const errorData = await sessionResponse.json().catch(() => ({}));
+          throw new Error(
+            errorData.detail || "Could not create vision session"
+          );
         }
 
         const sessionData = await sessionResponse.json();
         const sessionId = sessionData.session_id;
 
         if (cancelled || manuallyStopped) {
-          fetch(API + "/vision/session/" + sessionId, {
-            method: "DELETE",
-          }).catch(console.error);
+          getAuthHeaders()
+            .then((headers) =>
+              fetch(API + "/vision/session/" + sessionId, {
+                method: "DELETE",
+                headers,
+              })
+            )
+            .catch(console.error);
 
           return;
         }
@@ -687,7 +724,7 @@ function GestureGrooveApp() {
         visionSocketRef.current = socket;
         socket.binaryType = "blob";
 
-        // Send one webcam frame at a time
+        // Send one webcam frame at a time.
         function sendFrame() {
           if (
             cancelled ||
@@ -730,25 +767,70 @@ function GestureGrooveApp() {
           );
         }
 
-        socket.onopen = () => {
+        // Authenticate the WebSocket before sending any camera frames.
+        socket.onopen = async () => {
           if (cancelled || manuallyStopped) {
             socket.close();
             return;
           }
 
-          setStatus("Camera connected");
-          setLastAction("Connected");
+          try {
+            const token = await getAccessToken();
 
-          pollTimer = setInterval(pollVision, 40);
-          trackTimer = setInterval(updateTrack, 3000);
+            if (
+              cancelled ||
+              manuallyStopped ||
+              socket.readyState !== WebSocket.OPEN
+            ) {
+              socket.close();
+              return;
+            }
 
-          updateTrack();
-          sendFrame();
+            socket.send(JSON.stringify({
+              type: "auth",
+              token,
+            }));
+
+            setStatus("Authenticating camera session...");
+          } catch (error) {
+            console.error("WebSocket authentication failed:", error);
+            setStatus("Authentication failed");
+            socket.close();
+          }
         };
 
         socket.onmessage = (event) => {
           if (cancelled || manuallyStopped) return;
 
+          // The backend first sends a text authentication response.
+          if (typeof event.data === "string") {
+            let message;
+
+            try {
+              message = JSON.parse(event.data);
+            } catch {
+              console.error("Invalid WebSocket message:", event.data);
+              return;
+            }
+
+            if (message.type === "authenticated") {
+              setStatus("Camera connected");
+              setLastAction("Connected");
+
+              pollTimer = setInterval(pollVision, 40);
+              trackTimer = setInterval(updateTrack, 3000);
+
+              updateTrack();
+              sendFrame();
+            } else if (message.type === "error") {
+              setStatus(message.message || "Camera authentication failed");
+              socket.close();
+            }
+
+            return;
+          }
+
+          // Binary messages contain the processed camera frame.
           const newUrl = URL.createObjectURL(event.data);
 
           if (lastObjectUrl) {
@@ -763,17 +845,23 @@ function GestureGrooveApp() {
           frameTimer = setTimeout(sendFrame, 1);
         };
 
-        socket.onerror = () => {
+        socket.onerror = (event) => {
+          console.error("WebSocket error:", event);
+
           if (!cancelled && !manuallyStopped) {
             setStatus("WebSocket connection error");
           }
         };
 
-        socket.onclose = () => {
+        socket.onclose = (event) => {
           frameInFlightRef.current = false;
 
           if (!cancelled && !manuallyStopped) {
-            setStatus("Camera connection closed");
+            setStatus(
+              event.code === 4401
+                ? "Authentication failed. Please sign in again."
+                : "Camera connection closed"
+            );
           }
         };
       } catch (error) {
@@ -789,7 +877,7 @@ function GestureGrooveApp() {
       }
     }
 
-    // Stop browser webcam and backend session
+    // Stop browser webcam and backend session.
     function stopBrowserVision() {
       manuallyStopped = true;
 
@@ -822,9 +910,14 @@ function GestureGrooveApp() {
       const sessionId = visionSessionRef.current;
 
       if (sessionId) {
-        fetch(API + "/vision/session/" + sessionId, {
-          method: "DELETE",
-        }).catch(console.error);
+        getAuthHeaders()
+          .then((headers) =>
+            fetch(API + "/vision/session/" + sessionId, {
+              method: "DELETE",
+              headers,
+            })
+          )
+          .catch(console.error);
 
         visionSessionRef.current = null;
       }
@@ -854,7 +947,7 @@ function GestureGrooveApp() {
     };
   }, [isConnected]);
 
-  // EXIT: stop this visitor's camera and close the page
+  // EXIT: stop this visitor's camera and close the page.
   async function exitApp() {
     if (exiting) return;
 
@@ -878,7 +971,6 @@ function GestureGrooveApp() {
       // Ignore
     }
 
-    // The camera effect cleanup handles the visitor's session.
     setStopped(true);
     setExiting(false);
   }
@@ -1077,7 +1169,7 @@ function GestureGrooveApp() {
 
         <div style={{ textAlign: "center", marginTop: 4 }}>
           <ShinyText
-            text="Control Spotify with your hands"
+            text="Gesture-controlled music experience"
             speed={4}
             className="gg-tagline"
           />
@@ -1296,13 +1388,13 @@ function GestureGrooveApp() {
                   marginTop: 6,
                 }}
               >
-                {track ? track.name : "Nothing detected"}
+                {track ? track.name : "Spotify integration coming soon"}
               </div>
 
               <div style={{ fontSize: 14, color: "#b3b3b3" }}>
                 {track
                   ? track.artist + (track.is_playing ? "" : "  (paused)")
-                  : "Play a song in Spotify"}
+                  : "Per-user Spotify connection is not configured yet."}
               </div>
             </SpotlightCard>
 
@@ -1672,8 +1764,6 @@ function GestureGrooveApp() {
   );
 }
 
-
-
 function App() {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1733,7 +1823,12 @@ function App() {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: window.location.origin,
+          redirectTo: import.meta.env.PROD
+            ? new URL(
+                import.meta.env.BASE_URL,
+                window.location.origin
+              ).toString()
+            : window.location.origin,
         },
       });
 
@@ -1768,14 +1863,16 @@ function App() {
 
   if (loading) {
     return (
-      <div style={{
-        minHeight: "100vh",
-        background: "#090909",
-        color: "white",
-        display: "grid",
-        placeItems: "center",
-        fontFamily: "Arial",
-      }}>
+      <div
+        style={{
+          minHeight: "100vh",
+          background: "#090909",
+          color: "white",
+          display: "grid",
+          placeItems: "center",
+          fontFamily: "Arial",
+        }}
+      >
         Checking login...
       </div>
     );
@@ -1783,17 +1880,19 @@ function App() {
 
   if (!session) {
     return (
-      <div style={{
-        minHeight: "100vh",
-        background: "#090909",
-        color: "white",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        fontFamily: "Arial",
-        gap: 20,
-      }}>
+      <div
+        style={{
+          minHeight: "100vh",
+          background: "#090909",
+          color: "white",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          fontFamily: "Arial",
+          gap: 20,
+        }}
+      >
         <h1 style={{ fontSize: 38 }}>
           Gesture Groove
         </h1>
@@ -1852,15 +1951,17 @@ function App() {
       </button>
 
       {error && (
-        <div style={{
-          position: "fixed",
-          top: 55,
-          right: 12,
-          zIndex: 99999,
-          color: "#ff5555",
-          background: "#181818",
-          padding: 10,
-        }}>
+        <div
+          style={{
+            position: "fixed",
+            top: 55,
+            right: 12,
+            zIndex: 99999,
+            color: "#ff5555",
+            background: "#181818",
+            padding: 10,
+          }}
+        >
           {error}
         </div>
       )}
@@ -1869,5 +1970,3 @@ function App() {
 }
 
 export default App;
-
-

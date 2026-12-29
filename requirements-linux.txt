@@ -3,4 +3,3 @@
 # (see the README), then this file. pip sees torch as already installed.
 -r requirements-base.txt
 -r requirements-dev.txt
-torch==2.15.0

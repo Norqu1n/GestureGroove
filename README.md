@@ -67,7 +67,9 @@ A sixth class, `none` (fists, relaxed hands, half-formed gestures), exists so an
 
 ### 3. 🎧 Spotify Integration (In Progress)
 > **🚧 Project Status**
+> 
 > **THE LOCAL INTEGRATION OF THIS PROJECT AS GIVEN STEPS IN THE MAIN BRANCH STILL WORKS PROPERLY**
+> 
 > **The frontend and multi-user functionality are working successfully. Spotify integration is currently in progress and is being worked on.**
 >
 > The core gesture recognition pipeline, webcam access, dashboard and backend deployment are operational. Spotify connectivity and music control are the remaining integration work.

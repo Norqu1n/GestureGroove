@@ -31,7 +31,6 @@ Controlling music usually means reaching for a phone or keyboard. **GestureGroov
 A MediaPipe hand landmarker extracts 21 landmarks per frame. They are normalized and classified by a model trained on a **gesture dataset I collected myself**. Swipe is *motion*, which a single-frame classifier cannot see, so it has its own detector: an **LSTM ensemble** wrapped in safety checks. A filter turns the noisy per-frame predictions into rare, deliberate actions, which are sent to Spotify through OAuth-authenticated Web API calls.
 
 ---
-
 ## ✋ Gesture Controls
 
 | Gesture | Action | Detected by |
@@ -65,7 +64,14 @@ A sixth class, `none` (fists, relaxed hands, half-formed gestures), exists so an
   * the LSTM must be confident (0.85 or more) on **two consecutive windows**,
   * a cooldown and a short mute of static gestures follow each swipe, so an open-hand swipe cannot also pause the music.
 
-### 3. 🎧 Spotify Integration
+
+### 3. 🎧 Spotify Integration (In Progress)
+> **🚧 Project Status**
+>
+> **The frontend and multi-user functionality are working successfully. Spotify integration is currently in progress and is being worked on.**
+>
+> The core gesture recognition pipeline, webcam access, dashboard and backend deployment are operational. Spotify connectivity and music control are the remaining integration work.
+
 * **OAuth 2.0 Authorization Code flow with PKCE**, written with `requests`: `/login`, `/callback`, automatic token refresh and a git-ignored token file, so you log in once.
 * **Mute** sets the volume to 0 and restores the previous volume, because Spotify has no mute endpoint.
 * **Like** uses `PUT /me/library`, after Spotify's February 2026 API changes.
